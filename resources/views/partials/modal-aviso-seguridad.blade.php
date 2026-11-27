@@ -13,9 +13,15 @@
 
     $pendientes = (int) $resumen->pendientes;
     $urgentes   = (int) $resumen->urgentes;
+
+    // Tras el login el usuario puede aterrizar directo en la bandeja (URL
+    // "intended"). Ahi "Ir a mi bandeja" solo recargaria la misma pagina.
+    $enBandeja = request()->routeIs('bandeja.index');
 @endphp
 
-@if($pendientes > 0)
+{{-- resumenPara() cuenta los urgentes aparte de los pendientes: quien solo
+     tiene urgentes tambien debe ver el aviso. --}}
+@if($pendientes + $urgentes > 0)
 <div class="modal {{ $urgentes > 0 ? 'modal-danger' : 'modal-info' }} fade" tabindex="-1" id="modal-aviso-seguridad" role="dialog">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -66,9 +72,15 @@
                 <button type="button" class="btn btn-default" data-dismiss="modal">
                     <i class="voyager-clock"></i> Más tarde
                 </button>
-                <a href="{{ route('bandeja.index') }}" class="btn {{ $urgentes > 0 ? 'btn-danger' : 'btn-primary' }}">
-                    <i class="voyager-mail"></i> Ir a mi bandeja
-                </a>
+                @if($enBandeja)
+                    <button type="button" class="btn {{ $urgentes > 0 ? 'btn-danger' : 'btn-primary' }}" data-dismiss="modal">
+                        <i class="voyager-mail"></i> Ver mis trámites
+                    </button>
+                @else
+                    <a href="{{ route('bandeja.index') }}" class="btn {{ $urgentes > 0 ? 'btn-danger' : 'btn-primary' }} js-ir-bandeja">
+                        <i class="voyager-mail"></i> Ir a mi bandeja
+                    </a>
+                @endif
             </div>
         </div>
     </div>
@@ -81,11 +93,38 @@
 
             // Recien cuando el modal se abre se lo da por visto. Marcarlo antes
             // haria que se pierda si el usuario navega sin llegar a verlo.
-            $aviso.one('shown.bs.modal', function () {
-                $.ajax({
-                    url: '{{ route('avisos.pendientes-visto') }}',
-                    type: 'POST',
-                    headers: { 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') }
+            // La peticion se guarda para que "Ir a mi bandeja" pueda esperarla.
+            var marcado = null;
+            function marcarVisto() {
+                if (!marcado) {
+                    marcado = $.ajax({
+                        url: '{{ route('avisos.pendientes-visto') }}',
+                        type: 'POST',
+                        headers: { 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') }
+                    });
+                }
+                return marcado;
+            }
+            $aviso.one('shown.bs.modal', marcarVisto);
+
+            // Un <a href> pelado no cerraba el modal: quedaba encima de la pagina
+            // vieja hasta que llegaba la bandeja. Ademas navegaba sin esperar el
+            // POST de arriba; si la bandeja se pedia antes de que el servidor
+            // guardara el flag, volvia a pintar el aviso (y con sesiones en
+            // archivo podia pisar el flag). Se cierra primero y se navega recien
+            // cuando el servidor confirmo, haya salido bien o no.
+            $aviso.on('click', '.js-ir-bandeja', function (e) {
+                if (e.ctrlKey || e.metaKey || e.shiftKey || e.which === 2) {
+                    return; // abrir en otra pestana: comportamiento normal del link
+                }
+                e.preventDefault();
+
+                var destino = this.href;
+                $(this).addClass('disabled').attr('aria-disabled', 'true');
+                $aviso.modal('hide');
+
+                marcarVisto().always(function () {
+                    window.location.href = destino;
                 });
             });
 
